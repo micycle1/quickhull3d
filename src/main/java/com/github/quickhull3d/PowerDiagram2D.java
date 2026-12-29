@@ -11,6 +11,8 @@ import java.util.Objects;
  */
 public class PowerDiagram2D {
 
+	private static final double REL_TOL = 1e-12;
+
 	/**
 	 * Computes the clipped 2D power diagram (a.k.a. weighted Voronoi / Laguerre
 	 * diagram) for the given sites and weights.
@@ -62,8 +64,9 @@ public class PowerDiagram2D {
 		}
 
 		Rect clip = (clipOrNull != null) ? clipOrNull : autoClip(x, y);
+		double tol = lengthTolerance(x, y, clip);
 		if (n < 4) {
-			return computeCellsWithoutHull(x, y, w, clip);
+			return computeCellsWithoutHull(x, y, w, clip, tol);
 		}
 		QuickHull3D hull = new QuickHull3D();
 		try {
@@ -72,7 +75,7 @@ public class PowerDiagram2D {
 			// The lifted points enclose no volume, e.g. because all sites are cocircular
 			// (with equal weights), collinear or coincident. The diagram is still well
 			// defined.
-			return computeCellsWithoutHull(x, y, w, clip);
+			return computeCellsWithoutHull(x, y, w, clip, tol);
 		}
 
 		// Mapping: hull-vertex-index -> input-site-index
@@ -113,7 +116,7 @@ public class PowerDiagram2D {
 
 			List<Pt> poly = rectPolyCCW(clip);
 			for (int j : nbr[i]) {
-				poly = clipByPowerHalfPlane(poly, x, y, w, i, j);
+				poly = clipByPowerHalfPlane(poly, x, y, w, i, j, tol);
 				if (poly.isEmpty()) {
 					break;
 				}
@@ -132,7 +135,7 @@ public class PowerDiagram2D {
 	 * against every other site. This takes quadratic time, so it is only used when
 	 * the lifted points have no 3D hull to read the neighbors from.
 	 */
-	private static List<Cell> computeCellsWithoutHull(double[] x, double[] y, double[] w, Rect clip) {
+	private static List<Cell> computeCellsWithoutHull(double[] x, double[] y, double[] w, Rect clip, double tol) {
 		int n = x.length;
 		List<Cell> cells = new ArrayList<>();
 		for (int i = 0; i < n; i++) {
@@ -148,7 +151,7 @@ public class PowerDiagram2D {
 						poly = List.of();
 					}
 				} else {
-					poly = clipByPowerHalfPlane(poly, x, y, w, i, j);
+					poly = clipByPowerHalfPlane(poly, x, y, w, i, j, tol);
 				}
 			}
 
@@ -198,6 +201,25 @@ public class PowerDiagram2D {
 		return new Rect(xmin - pad, ymin - pad, xmax + pad, ymax + pad);
 	}
 
+	/**
+	 * Distance below which points count as equal. It is relative to the size of the
+	 * diagram, so that scaling the input does not change the result. The smaller of
+	 * the site and clip extents is used, so that a very large clip does not blur the
+	 * cells.
+	 */
+	private static double lengthTolerance(double[] x, double[] y, Rect clip) {
+		double xmin = x[0], xmax = x[0], ymin = y[0], ymax = y[0];
+		for (int i = 1; i < x.length; i++) {
+			xmin = Math.min(xmin, x[i]);
+			xmax = Math.max(xmax, x[i]);
+			ymin = Math.min(ymin, y[i]);
+			ymax = Math.max(ymax, y[i]);
+		}
+		double siteExtent = Math.max(xmax - xmin, ymax - ymin);
+		double clipExtent = Math.max(clip.xmax - clip.xmin, clip.ymax - clip.ymin);
+		return REL_TOL * Math.min(siteExtent, clipExtent);
+	}
+
 	private static List<Pt> rectPolyCCW(Rect r) {
 		return new ArrayList<>(List.of(new Pt(r.xmin, r.ymin), new Pt(r.xmax, r.ymin), new Pt(r.xmax, r.ymax), new Pt(r.xmin, r.ymax)));
 	}
@@ -206,7 +228,7 @@ public class PowerDiagram2D {
 	 * Keep points p with power_i(p) <= power_j(p), i.e. 2(xj-xi) * px + 2(yj-yi) *
 	 * py <= (xj^2+yj^2-wj) - (xi^2+yi^2-wi)
 	 */
-	private static List<Pt> clipByPowerHalfPlane(List<Pt> poly, double[] x, double[] y, double[] w, int i, int j) {
+	private static List<Pt> clipByPowerHalfPlane(List<Pt> poly, double[] x, double[] y, double[] w, int i, int j, double tol) {
 		if (poly.isEmpty()) {
 			return poly;
 		}
@@ -218,8 +240,8 @@ public class PowerDiagram2D {
 		double B = 2.0 * (yj - yi);
 		double C = (xj * xj + yj * yj - wj) - (xi * xi + yi * yi - wi);
 
-		// scale-aware epsilon
-		double eps = 1e-12 * (Math.abs(C) + Math.abs(A) + Math.abs(B) + 1.0);
+		// allow for a distance of tol from the line, and for rounding in C
+		double eps = tol * (Math.abs(A) + Math.abs(B)) + REL_TOL * Math.abs(C);
 
 		boolean cuts = false;
 		for (Pt p : poly) {
@@ -236,14 +258,12 @@ public class PowerDiagram2D {
 		ArrayList<Pt> out = new ArrayList<>();
 		int m = poly.size();
 
+		Pt P = poly.get(m - 1);
+		double sP = A * P.x + B * P.y - C;
+		boolean inP = sP <= eps;
 		for (int k = 0; k < m; k++) {
-			Pt P = poly.get(k);
-			Pt Q = poly.get((k + 1) % m);
-
-			double sP = A * P.x + B * P.y - C;
+			Pt Q = poly.get(k);
 			double sQ = A * Q.x + B * Q.y - C;
-
-			boolean inP = sP <= eps;
 			boolean inQ = sQ <= eps;
 
 			if (inP && inQ) {
@@ -261,10 +281,14 @@ public class PowerDiagram2D {
 				out.add(Q);
 			}
 			// else: both out => add nothing
+
+			P = Q;
+			sP = sQ;
+			inP = inQ;
 		}
 
 		// clean near-duplicate consecutive points
-		return cleanup(out, 1e-12);
+		return cleanup(out, tol);
 	}
 
 	// line intersection with s(t)=0 where s is linear along segment
@@ -273,7 +297,9 @@ public class PowerDiagram2D {
 		if (denom == 0) {
 			return null;
 		}
-		double t = sP / denom; // in [0,1] for proper crossings
+		// An endpoint within eps outside the line counts as inside, which can put the
+		// crossing just past the end of the edge
+		double t = Math.max(0, Math.min(1, sP / denom));
 		double x = P.x + t * (Q.x - P.x);
 		double y = P.y + t * (Q.y - P.y);
 		return new Pt(x, y);
