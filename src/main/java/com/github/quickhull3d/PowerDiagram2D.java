@@ -54,12 +54,12 @@ public class PowerDiagram2D {
 		}
 		QuickHull3D hull = new QuickHull3D();
 		hull.build(lifted);
-//		hull.triangulate();
 
 		// Mapping: hull-vertex-index -> input-site-index
 		int[] hullToSite = hull.getVertexPointIndices();
 
-		// 2) Extract regular adjacency from LOWER hull triangles
+		// 2) Extract regular adjacency from the edges of LOWER hull faces. Cocircular
+		// sites (e.g. on a grid) give faces with more than 3 vertices.
 		@SuppressWarnings("unchecked")
 		HashSet<Integer>[] nbr = new HashSet[n];
 		for (int i = 0; i < n; i++) {
@@ -75,19 +75,13 @@ public class PowerDiagram2D {
 
 			int[] hidx = new int[f.numVertices()];
 			f.getVertexIndices(hidx);
-			if (hidx.length != 3) {
-				continue; // after triangulate(), should be 3
+			for (int k = 0; k < hidx.length; k++) {
+				int a = hullToSite[hidx[k]];
+				int b = hullToSite[hidx[(k + 1) % hidx.length]];
+
+				active[a] = true;
+				addEdge(nbr, a, b);
 			}
-
-			int a = hullToSite[hidx[0]];
-			int b = hullToSite[hidx[1]];
-			int c = hullToSite[hidx[2]];
-
-			active[a] = active[b] = active[c] = true;
-
-			addEdge(nbr, a, b);
-			addEdge(nbr, b, c);
-			addEdge(nbr, c, a);
 		}
 
 		// 3) For each site, clip the rectangle by all neighbor bisector half-planes
