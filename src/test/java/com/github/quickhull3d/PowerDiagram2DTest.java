@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -405,7 +404,6 @@ public class PowerDiagram2DTest {
         }
 
         @Test
-        @Disabled("Large translations are weak point")
         void gridWithLargeCoordinateOffset() {
             assertGrid(5, 5, 1.0, 1e9, -1e9);
         }
@@ -725,9 +723,69 @@ public class PowerDiagram2DTest {
         }
 
         @Test
-        @Disabled("Large translations are weak point")
         void weightedDiagramIsInvariantUnderLargeTranslation() {
             assertWeightedSquare(1e9, -1e9, 1, 0);
+        }
+
+        @Test
+        void translatedDiagramMatchesOriginal() {
+            Random random = new Random(42);
+            int n = 60;
+            double[] x = new double[n];
+            double[] y = new double[n];
+            double[] w = new double[n];
+            for (int i = 0; i < n; i++) {
+                // multiples of 2^-10, so that adding the offsets is exact
+                x[i] = random.nextInt(1024) / 1024.0;
+                y[i] = random.nextInt(1024) / 1024.0;
+                w[i] = random.nextInt(8) / 1024.0;
+            }
+            List<Cell> expected = PowerDiagram2D.computeCells(
+                x, y, w, new Rect(-1, -1, 2, 2));
+
+            // each axis is offset on its own as well as both together
+            double[][] offsets = {{1e3, 0}, {0, -1e6}, {1e9, 1}, {-1e9, 1e9}, {1e12, -1e12}};
+            for (double[] offset : offsets) {
+                double dx = offset[0];
+                double dy = offset[1];
+                double[] movedX = Arrays.stream(x).map(v -> v + dx).toArray();
+                double[] movedY = Arrays.stream(y).map(v -> v + dy).toArray();
+                Rect clip = new Rect(dx - 1, dy - 1, dx + 2, dy + 2);
+                List<Cell> actual = PowerDiagram2D.computeCells(movedX, movedY, w, clip);
+
+                // vertices can only be as accurate as the doubles that hold them
+                double tolerance = 1e-9 + 4 * Math.max(Math.ulp(dx), Math.ulp(dy));
+                assertEquals(expected.size(), actual.size());
+                for (int i = 0; i < expected.size(); i++) {
+                    assertEquals(expected.get(i).siteIndex(), actual.get(i).siteIndex());
+                    assertVerticesMatch(expected.get(i).polygon(), actual.get(i).polygon(), dx, dy, tolerance);
+                    for (Pt p : actual.get(i).polygon()) {
+                        assertTrue(p.x() >= clip.xmin() && p.x() <= clip.xmax());
+                        assertTrue(p.y() >= clip.ymin() && p.y() <= clip.ymax());
+                    }
+                }
+            }
+        }
+
+        private void assertVerticesMatch(List<Pt> expected, List<Pt> actual,
+                                         double dx, double dy, double tolerance) {
+            for (Pt p : expected) {
+                assertTrue(actual.stream().anyMatch(q -> Math.abs(q.x() - dx - p.x()) <= tolerance
+                    && Math.abs(q.y() - dy - p.y()) <= tolerance), "No vertex near " + p);
+            }
+            for (Pt q : actual) {
+                assertTrue(expected.stream().anyMatch(p -> Math.abs(q.x() - dx - p.x()) <= tolerance
+                    && Math.abs(q.y() - dy - p.y()) <= tolerance), "Unexpected vertex " + q);
+            }
+        }
+
+        @Test
+        void sitesVeryCloseTogetherNearZeroStayDistinct() {
+            // moving the origin to the middle of these would merge the first two
+            List<Cell> cells = PowerDiagram2D.computeCells(
+                new double[] {1e-20, 2e-20, 1}, new double[] {0, 0, 0}, new double[3],
+                new Rect(-1, -1, 2, 1));
+            assertEquals(3, cells.size());
         }
 
         @Test

@@ -53,6 +53,73 @@ public class PowerDiagram2D {
 			return new ArrayList<>();
 		}
 
+		Rect bounds = bounds(x, y);
+		Rect clip = (clipOrNull != null) ? clipOrNull : autoClip(bounds);
+		double tol = lengthTolerance(bounds, clip);
+
+		// Far from the origin, squaring the coordinates would lose the differences
+		// between the sites, so work closer to it
+		double ox = localOrigin(bounds.xmin, bounds.xmax);
+		double oy = localOrigin(bounds.ymin, bounds.ymax);
+		if (ox == 0 && oy == 0) {
+			return computeCells(x, y, w, clip, tol);
+		}
+		double[] localX = new double[n];
+		double[] localY = new double[n];
+		for (int i = 0; i < n; i++) {
+			localX[i] = x[i] - ox;
+			localY[i] = y[i] - oy;
+		}
+		Rect localClip = new Rect(clip.xmin - ox, clip.ymin - oy, clip.xmax - ox, clip.ymax - oy);
+
+		List<Cell> cells = new ArrayList<>();
+		for (Cell cell : computeCells(localX, localY, w, localClip, tol)) {
+			List<Pt> poly = new ArrayList<>();
+			for (Pt p : cell.polygon) {
+				poly.add(new Pt(moveBack(p.x, ox, localClip.xmin, localClip.xmax, clip.xmin, clip.xmax),
+						moveBack(p.y, oy, localClip.ymin, localClip.ymax, clip.ymin, clip.ymax)));
+			}
+			// vertices closer than the spacing of doubles out there are now equal
+			poly = cleanup(poly, 0);
+			if (!poly.isEmpty()) {
+				cells.add(new Cell(cell.siteIndex, poly));
+			}
+		}
+		return cells;
+	}
+
+	/**
+	 * Chooses the origin to use along one axis, given the range of the sites. It is
+	 * only moved if all of them are on one side of zero and within a factor of two
+	 * of each other: subtracting the middle is then exact, so no site is disturbed.
+	 * Other ranges are at least as large as their distance from zero, so there is
+	 * little to gain.
+	 */
+	private static double localOrigin(double min, double max) {
+		double extent = max - min;
+		if (min > 0 && extent <= min || max < 0 && extent <= -max) {
+			return min + extent / 2;
+		}
+		return 0;
+	}
+
+	/**
+	 * Undoes the change of origin for one coordinate. Points on the edge of the clip
+	 * return to exactly that edge, and rounding never puts one outside it.
+	 */
+	private static double moveBack(double v, double origin, double localMin, double localMax, double min, double max) {
+		if (v == localMin) {
+			return min;
+		}
+		if (v == localMax) {
+			return max;
+		}
+		return Math.max(min, Math.min(max, v + origin));
+	}
+
+	private static List<Cell> computeCells(double[] x, double[] y, double[] w, Rect clip, double tol) {
+		int n = x.length;
+
 		// 1) Lift and hull
 		Point3d[] lifted = new Point3d[n];
 		for (int i = 0; i < n; i++) {
@@ -63,8 +130,6 @@ public class PowerDiagram2D {
 			lifted[i] = new Point3d(x[i], y[i], z);
 		}
 
-		Rect clip = (clipOrNull != null) ? clipOrNull : autoClip(x, y);
-		double tol = lengthTolerance(x, y, clip);
 		if (n < 4) {
 			return computeCellsWithoutHull(x, y, w, clip, tol);
 		}
@@ -187,8 +252,7 @@ public class PowerDiagram2D {
 		nbr[b].add(a);
 	}
 
-	/** Auto clip rectangle around sites (simple default). */
-	private static Rect autoClip(double[] x, double[] y) {
+	private static Rect bounds(double[] x, double[] y) {
 		double xmin = x[0], xmax = x[0], ymin = y[0], ymax = y[0];
 		for (int i = 1; i < x.length; i++) {
 			xmin = Math.min(xmin, x[i]);
@@ -196,9 +260,14 @@ public class PowerDiagram2D {
 			ymin = Math.min(ymin, y[i]);
 			ymax = Math.max(ymax, y[i]);
 		}
-		double dx = xmax - xmin, dy = ymax - ymin;
+		return new Rect(xmin, ymin, xmax, ymax);
+	}
+
+	/** Auto clip rectangle around sites (simple default). */
+	private static Rect autoClip(Rect bounds) {
+		double dx = bounds.xmax - bounds.xmin, dy = bounds.ymax - bounds.ymin;
 		double pad = 0.25 * Math.max(dx, dy) + 1e-6; // heuristic
-		return new Rect(xmin - pad, ymin - pad, xmax + pad, ymax + pad);
+		return new Rect(bounds.xmin - pad, bounds.ymin - pad, bounds.xmax + pad, bounds.ymax + pad);
 	}
 
 	/**
@@ -207,15 +276,8 @@ public class PowerDiagram2D {
 	 * the site and clip extents is used, so that a very large clip does not blur the
 	 * cells.
 	 */
-	private static double lengthTolerance(double[] x, double[] y, Rect clip) {
-		double xmin = x[0], xmax = x[0], ymin = y[0], ymax = y[0];
-		for (int i = 1; i < x.length; i++) {
-			xmin = Math.min(xmin, x[i]);
-			xmax = Math.max(xmax, x[i]);
-			ymin = Math.min(ymin, y[i]);
-			ymax = Math.max(ymax, y[i]);
-		}
-		double siteExtent = Math.max(xmax - xmin, ymax - ymin);
+	private static double lengthTolerance(Rect bounds, Rect clip) {
+		double siteExtent = Math.max(bounds.xmax - bounds.xmin, bounds.ymax - bounds.ymin);
 		double clipExtent = Math.max(clip.xmax - clip.xmin, clip.ymax - clip.ymin);
 		return REL_TOL * Math.min(siteExtent, clipExtent);
 	}
