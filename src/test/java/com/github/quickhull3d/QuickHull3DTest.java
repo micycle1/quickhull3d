@@ -1,14 +1,19 @@
 package com.github.quickhull3d;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
@@ -25,7 +30,6 @@ class QuickHull3DTest {
 		}
 	});
 	private static final int NO_DEGENERACY = 0;
-	private static final int EDGE_DEGENERACY = 1;
 	static final int VERTEX_DEGENERACY = 2;
 
 	private boolean triangulate = false;
@@ -545,5 +549,529 @@ class QuickHull3DTest {
 	        double avgMs = (t1 - t0) / (double) cnt / 1_000_000.0;
 	        System.out.printf("%,d points: %.3f ms%n", n, avgMs);
 	    }
+	}
+
+	@Test
+	void tetrahedronHasFourVerticesAndFourFaces() {
+		QuickHull3D hull = new QuickHull3D(tetrahedron());
+
+		assertEquals(4, hull.getNumVertices());
+		assertEquals(4, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void cubeHasSixQuadrilateralFaces() {
+		QuickHull3D hull = new QuickHull3D(cube());
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(6, hull.getNumFaces());
+
+		for (int[] face : hull.getFaces()) {
+			assertEquals(4, face.length);
+		}
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void triangulatedCubeHasTwelveTriangles() {
+		QuickHull3D hull = new QuickHull3D(cube());
+
+		hull.triangulate();
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(12, hull.getNumFaces());
+
+		for (int[] face : hull.getFaces()) {
+			assertEquals(3, face.length);
+		}
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void triangulationIsIdempotent() {
+		QuickHull3D hull = new QuickHull3D(cube());
+
+		hull.triangulate();
+		int[][] first = hull.getFaces();
+
+		hull.triangulate();
+		int[][] second = hull.getFaces();
+
+		assertEquals(first.length, second.length);
+
+		for (int i = 0; i < first.length; i++) {
+			assertArrayEquals(first[i], second[i]);
+		}
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void squarePyramidPreservesQuadrilateralBase() {
+		QuickHull3D hull = new QuickHull3D(new double[] {
+			-1, -1, -1,
+			 1, -1, -1,
+			 1,  1, -1,
+			-1,  1, -1,
+			 0,  0,  0
+		});
+
+		assertEquals(5, hull.getNumVertices());
+		assertEquals(5, hull.getNumFaces());
+
+		long lowerFaces = hull.getFaceObjects().stream()
+			.filter(face -> face.getNormal().z < 0)
+			.count();
+
+		assertEquals(1, lowerFaces);
+
+		Face lower = hull.getFaceObjects().stream()
+			.filter(face -> face.getNormal().z < 0)
+			.findFirst()
+			.orElseThrow(AssertionError::new);
+
+		assertEquals(4, lower.numVertices());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void interiorPointsDoNotBecomeHullVertices() {
+		double[] points = concat(
+			cube(),
+			new double[] {
+				0.5, 0.5, 0.5,
+				0.1, 0.2, 0.3,
+				0.9, 0.8, 0.7
+			}
+		);
+
+		QuickHull3D hull = new QuickHull3D(points);
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(6, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void coplanarFacePointsDoNotBecomeHullVertices() {
+		double[] points = concat(
+			cube(),
+			new double[] {
+				0.5, 0.5, 0,
+				0.5, 0.5, 1,
+				0.5, 0, 0.5,
+				0.5, 1, 0.5,
+				0, 0.5, 0.5,
+				1, 0.5, 0.5
+			}
+		);
+
+		QuickHull3D hull = new QuickHull3D(points);
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(6, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void edgePointsDoNotBecomeHullVertices() {
+		QuickHull3D hull = new QuickHull3D(concat(
+			cube(),
+			new double[] {
+				0.5, 0, 0,
+				0.5, 1, 0,
+				0, 0.5, 0,
+				1, 0.5, 1,
+				1, 1, 0.5
+			}
+		));
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(6, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void duplicatePointsDoNotChangeHull() {
+		QuickHull3D hull = new QuickHull3D(concat(cube(), cube()));
+
+		assertEquals(8, hull.getNumVertices());
+		assertEquals(6, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void rejectsCoincidentPoints() {
+		assertThrows(IllegalArgumentException.class, () ->
+			new QuickHull3D(new double[] {
+				1, 1, 1,
+				1, 1, 1,
+				1, 1, 1,
+				1, 1, 1
+			})
+		);
+	}
+
+	@Test
+	void rejectsCollinearPoints() {
+		assertThrows(IllegalArgumentException.class, () ->
+			new QuickHull3D(new double[] {
+				0, 0, 0,
+				1, 1, 1,
+				2, 2, 2,
+				3, 3, 3
+			})
+		);
+	}
+
+	@Test
+	void rejectsCoplanarPoints() {
+		assertThrows(IllegalArgumentException.class, () ->
+			new QuickHull3D(new double[] {
+				0, 0, 0,
+				1, 0, 0,
+				1, 1, 0,
+				0, 1, 0
+			})
+		);
+	}
+
+	@Test
+	void acceptsThinButNonCoplanarTetrahedronWithZeroTolerance() {
+		QuickHull3D hull = new QuickHull3D();
+
+		hull.setExplicitDistanceTolerance(0);
+
+		hull.build(new double[] {
+			0, 0, 0,
+			1, 0, 0,
+			0, 1, 0,
+			0.25, 0.25, 1e-15
+		});
+
+		assertEquals(4, hull.getNumVertices());
+		assertEquals(4, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void rebuildingHullFromLargeToSmallInputClearsPreviousState() {
+		QuickHull3D hull = new QuickHull3D();
+
+		hull.build(cube());
+		hull.triangulate();
+
+		assertEquals(12, hull.getNumFaces());
+
+		hull.build(tetrahedron());
+
+		assertEquals(4, hull.getNumVertices());
+		assertEquals(4, hull.getNumFaces());
+
+		assertArrayEquals(
+			new int[] { 0, 1, 2, 3 },
+			hull.getVertexPointIndices()
+		);
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void repeatedBuildsProduceConsistentResults() {
+		QuickHull3D hull = new QuickHull3D();
+
+		for (int i = 0; i < 100; i++) {
+			hull.build(cube());
+
+			assertEquals(8, hull.getNumVertices());
+			assertEquals(6, hull.getNumFaces());
+
+			assertValidHull(hull);
+
+			hull.build(tetrahedron());
+
+			assertEquals(4, hull.getNumVertices());
+			assertEquals(4, hull.getNumFaces());
+
+			assertValidHull(hull);
+		}
+	}
+
+	@Test
+	void canRecoverAfterFailedBuild() {
+		QuickHull3D hull = new QuickHull3D(cube());
+
+		assertThrows(IllegalArgumentException.class, () ->
+			hull.build(new double[] {
+				0, 0, 0,
+				1, 0, 0,
+				1, 1, 0,
+				0, 1, 0
+			})
+		);
+
+		hull.build(tetrahedron());
+
+		assertEquals(4, hull.getNumVertices());
+		assertEquals(4, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	@Test
+	void vertexMappingPreservesOriginalInputIndices() {
+		double[] points = concat(
+			new double[] {
+				0.5, 0.5, 0.5,
+				0.2, 0.2, 0.2
+			},
+			cube()
+		);
+
+		QuickHull3D hull = new QuickHull3D(points);
+
+		assertArrayEquals(
+			new int[] { 2, 3, 4, 5, 6, 7, 8, 9 },
+			hull.getVertexPointIndices()
+		);
+
+		Point3d[] vertices = hull.getVertices();
+		int[] mapping = hull.getVertexPointIndices();
+
+		for (int i = 0; i < vertices.length; i++) {
+			int input = mapping[i];
+
+			assertEquals(points[3 * input], vertices[i].x);
+			assertEquals(points[3 * input + 1], vertices[i].y);
+			assertEquals(points[3 * input + 2], vertices[i].z);
+		}
+	}
+
+	@Test
+	void faceIndexFlagsAreAppliedCorrectly() {
+		QuickHull3D hull = new QuickHull3D(concat(
+			new double[] { 0.5, 0.5, 0.5 },
+			cube()
+		));
+
+		int[][] standard = hull.getFaces();
+
+		int[][] oneBased = hull.getFaces(
+			QuickHull3D.INDEXED_FROM_ONE
+		);
+
+		int[][] clockwise = hull.getFaces(
+			QuickHull3D.CLOCKWISE
+		);
+
+		int[][] original = hull.getFaces(
+			QuickHull3D.POINT_RELATIVE
+		);
+
+		int[] mapping = hull.getVertexPointIndices();
+
+		for (int i = 0; i < standard.length; i++) {
+			int n = standard[i].length;
+
+			for (int j = 0; j < n; j++) {
+				int index = standard[i][j];
+
+				assertEquals(index + 1, oneBased[i][j]);
+				assertEquals(mapping[index], original[i][j]);
+
+				assertEquals(
+					standard[i][(n - j) % n],
+					clockwise[i][j]
+				);
+			}
+		}
+	}
+
+	@Test
+	void randomPointCloudsProduceValidClosedHulls() {
+		for (int seed = 0; seed < 20; seed++) {
+			Random random = new Random(seed);
+
+			double[] coordinates = new double[3 * 150];
+
+			for (int i = 0; i < coordinates.length; i++) {
+				coordinates[i] = 2 * random.nextDouble() - 1;
+			}
+
+			QuickHull3D hull = new QuickHull3D(coordinates);
+
+			assertValidHull(hull);
+		}
+	}
+
+	@Test
+	void pointsOnSphereRemainHullVertices() {
+		Random random = new Random(123456789L);
+
+		int n = 200;
+		double[] coordinates = new double[3 * n];
+
+		for (int i = 0; i < n; i++) {
+			double x = random.nextGaussian();
+			double y = random.nextGaussian();
+			double z = random.nextGaussian();
+
+			double length = Math.sqrt(x * x + y * y + z * z);
+
+			coordinates[3 * i] = x / length;
+			coordinates[3 * i + 1] = y / length;
+			coordinates[3 * i + 2] = z / length;
+		}
+
+		QuickHull3D hull = new QuickHull3D(coordinates);
+
+		assertEquals(n, hull.getNumVertices());
+
+		// For a triangulated convex polyhedron:
+		// F = 2V - 4.
+		assertEquals(2 * n - 4, hull.getNumFaces());
+
+		assertValidHull(hull);
+	}
+
+	// ================================================================
+	// Independent topology checks
+	// ================================================================
+
+	private static void assertValidHull(QuickHull3D hull) {
+		assertTrue(hull.check(null), "Hull validation failed");
+
+		int vertices = hull.getNumVertices();
+		int faces = hull.getNumFaces();
+
+		assertTrue(vertices >= 4);
+		assertTrue(faces >= 4);
+
+		int halfEdges = 0;
+
+		Set<Integer> referencedVertices = new HashSet<>();
+
+		for (Face face : hull.getFaceObjects()) {
+			assertEquals(Face.VISIBLE, face.mark);
+
+			assertTrue(face.numVertices() >= 3);
+
+			Vector3d normal = face.getNormal();
+
+			assertTrue(Double.isFinite(normal.x));
+			assertTrue(Double.isFinite(normal.y));
+			assertTrue(Double.isFinite(normal.z));
+
+			assertEquals(
+				1.0,
+				normal.norm(),
+				1e-12,
+				"Face normal is not normalized"
+			);
+
+			HalfEdge first = face.getFirstEdge();
+			HalfEdge edge = first;
+
+			int count = 0;
+
+			do {
+				assertSame(face, edge.getFace());
+
+				assertSame(edge, edge.getNext().getPrev());
+				assertSame(edge, edge.getPrev().getNext());
+
+				HalfEdge opposite = edge.getOpposite();
+
+				assertNotSame(edge, opposite);
+				assertSame(edge, opposite.getOpposite());
+
+				assertSame(edge.head(), opposite.tail());
+				assertSame(edge.tail(), opposite.head());
+
+				assertNotSame(face, opposite.getFace());
+
+				int index = edge.head().index;
+
+				assertTrue(index >= 0 && index < vertices);
+
+				referencedVertices.add(index);
+
+				count++;
+				halfEdges++;
+
+				assertTrue(
+					count <= face.numVertices(),
+					"Broken circular half-edge list"
+				);
+
+				edge = edge.getNext();
+
+			} while (edge != first);
+
+			assertEquals(face.numVertices(), count);
+		}
+
+		assertEquals(vertices, referencedVertices.size());
+
+		assertEquals(
+			0,
+			halfEdges % 2,
+			"Each undirected edge must have two half-edges"
+		);
+
+		int edges = halfEdges / 2;
+
+		assertEquals(
+			2,
+			vertices - edges + faces,
+			"Euler characteristic must be 2"
+		);
+	}
+
+	private static double[] tetrahedron() {
+		return new double[] {
+			0, 0, 0,
+			1, 0, 0,
+			0, 1, 0,
+			0, 0, 1
+		};
+	}
+
+	private static double[] cube() {
+		return new double[] {
+			0, 0, 0,
+			1, 0, 0,
+			1, 1, 0,
+			0, 1, 0,
+			0, 0, 1,
+			1, 0, 1,
+			1, 1, 1,
+			0, 1, 1
+		};
+	}
+
+	private static double[] concat(double[] first, double[] second) {
+		double[] combined = Arrays.copyOf(
+			first,
+			first.length + second.length
+		);
+
+		System.arraycopy(
+			second, 0,
+			combined, first.length,
+			second.length
+		);
+
+		return combined;
 	}
 }
