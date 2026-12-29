@@ -89,8 +89,7 @@ public class Vector3d {
 	 *
 	 * @param i     element index
 	 * @param value element value
-	 * @return element value throws ArrayIndexOutOfBoundsException if i is not in
-	 *         the range 0 to 2.
+	 * @throws ArrayIndexOutOfBoundsException if i is not in the range 0 to 2.
 	 */
 	public void set(int i, double value) {
 		switch (i) {

@@ -51,43 +51,32 @@ import java.util.List;
  * As a convenience, there are also {@link #build(double[]) build} and
  * {@link #getVertices(double[]) getVertex} methods which pass point information
  * using an array of doubles.
- * <h3><a name=distTol>Robustness</h3> Because this algorithm uses floating
- * point arithmetic, it is potentially vulnerable to errors arising from
- * numerical imprecision. We address this problem in the same way as <a
- * href=http://www.qhull.org>qhull</a>, by merging faces whose edges are not
- * clearly convex. A face is convex if its edges are convex, and an edge is
- * convex if the centroid of each adjacent plane is clearly <i>below</i> the
- * plane of the other face. The centroid is considered below a plane if its
- * distance to the plane is less than the negative of a
- * {@link #getDistanceTolerance() distance tolerance}. This tolerance represents
- * the smallest distance that can be reliably computed within the available
- * numeric precision. It is normally computed automatically from the point data,
- * although an application may {@link #setExplicitDistanceTolerance set this
- * tolerance explicitly}.
+ * <h2 id="robustness">Robustness</h2>
+ * Whether a point lies outside a face, and whether two neighboring faces are
+ * convex, is decided with exact arithmetic (Shewchuk's adaptive predicates), so
+ * rounding errors cannot change the answer. No tolerance is involved. The
+ * exception is coordinates so large or small that multiplying three of them
+ * together overflows or underflows.
  * <p>
- * Numerical problems are more likely to arise in situations where data points
- * lie on or within the faces or edges of the convex hull. We have tested
- * QuickHull3D for such situations by computing the convex hull of a random
- * point set, then adding additional randomly chosen points which lie very close
- * to the hull vertices and edges, and computing the convex hull again. The hull
- * is deemed correct if {@link #check check} returns <code>true</code>. These
- * tests have been successful for a large number of trials and so we are
- * confident that QuickHull3D is reasonably robust.
- * <h3>Merged Faces</h3> The merging of faces means that the faces returned by
- * QuickHull3D may be convex polygons instead of triangles. If triangles are
- * desired, the application may {@link #triangulate triangulate} the faces, but
- * it should be noted that this may result in triangles which are very small or
- * thin and hence difficult to perform reliable convexity tests on. In other
- * words, triangulating a merged face is likely to restore the numerical
- * problems which the merging process removed. Hence is it possible that, after
- * triangulation, {@link #check check} will fail (the same behavior is observed
- * with triangulated output from <a href=http://www.qhull.org>qhull</a>).
- * <h3>Degenerate Input</h3>It is assumed that the input points are
- * non-degenerate in that they are not coincident, colinear, or colplanar, and
- * thus the convex hull has a non-zero volume. If the input points are detected
- * to be degenerate within the {@link #getDistanceTolerance() distance
- * tolerance}, a {@link DegenerateInputException}, which is an
- * IllegalArgumentException, will be thrown.
+ * The {@link #getDistanceTolerance() distance tolerance} has one use: deciding
+ * whether the input is too flat to have a hull, as described under
+ * <a href="#degenerate">degenerate input</a>.
+ * <h2>Merged Faces</h2>
+ * Neighboring faces are merged unless the edge between them is strictly convex.
+ * The faces returned by QuickHull3D may therefore be convex polygons instead of
+ * triangles; for example, a cube has six square faces. If triangles are desired,
+ * the application may {@link #triangulate triangulate} the faces, but it should
+ * be noted that this may result in triangles which are very small or thin. The
+ * vertices of a merged face are not always exactly coplanar, so it is possible
+ * that, after triangulation, {@link #check check} will fail.
+ * <h2 id="degenerate">Degenerate Input</h2>
+ * It is assumed that the input points are non-degenerate in that they are not
+ * coincident, colinear, or coplanar, and thus the convex hull has a non-zero
+ * volume. If the input points are detected to be degenerate within the
+ * {@link #getDistanceTolerance() distance tolerance}, a
+ * {@link DegenerateInputException}, which is an IllegalArgumentException, will be
+ * thrown. The tolerance is normally computed from the size of the coordinates,
+ * but an application may {@link #setExplicitDistanceTolerance set it explicitly}.
  *
  * @author John E. Lloyd, Fall 2004
  */
@@ -176,12 +165,12 @@ public class QuickHull3D {
 
 	/**
 	 * Returns the distance tolerance that was used for the most recently computed
-	 * hull. The distance tolerance is used to determine when faces are
-	 * unambiguously convex with respect to each other, and when points are
-	 * unambiguously above or below a face plane, in the presence of
-	 * <a href=#distTol>numerical imprecision</a>. Normally, this tolerance is
-	 * computed automatically for each set of input points, but it can be set
-	 * explicitly by the application.
+	 * hull. It is only used to reject <a href="#degenerate">degenerate input</a>:
+	 * points are treated as coincident if they span no more than this distance along
+	 * any axis, and as colinear or coplanar if they are all within 100 times this
+	 * distance of a line or plane. It has no effect on the hull itself. Normally,
+	 * this tolerance is computed automatically for each set of input points, but it
+	 * can be set explicitly by the application.
 	 *
 	 * @return distance tolerance
 	 * @see QuickHull3D#setExplicitDistanceTolerance
@@ -191,9 +180,11 @@ public class QuickHull3D {
 	}
 
 	/**
-	 * Sets an explicit distance tolerance for convexity tests. If
-	 * {@link #AUTOMATIC_TOLERANCE AUTOMATIC_TOLERANCE} is specified (the default),
-	 * then the tolerance will be computed automatically from the point data.
+	 * Sets an explicit distance tolerance for rejecting degenerate input; see
+	 * {@link #getDistanceTolerance}. Use 0 to accept very flat input, as long as it
+	 * is not exactly flat. If {@link #AUTOMATIC_TOLERANCE AUTOMATIC_TOLERANCE} is
+	 * specified (the default), then the tolerance will be computed automatically
+	 * from the point data.
 	 *
 	 * @param tol explicit tolerance
 	 * @see #getDistanceTolerance
@@ -261,11 +252,13 @@ public class QuickHull3D {
 	 * @param coords x, y, and z coordinates of each input point. The length of this
 	 *               array will be three times the the number of input points.
 	 * @throws IllegalArgumentException the number of input points is less than
-	 *                                  four, or the points appear to be coincident,
-	 *                                  colinear, or coplanar.
+	 *                                  four, the length of <code>coords</code> is
+	 *                                  not a multiple of three, a coordinate is not
+	 *                                  finite, or the points appear to be
+	 *                                  coincident, colinear, or coplanar.
 	 */
 	public QuickHull3D(double[] coords) throws IllegalArgumentException {
-		build(coords, coords.length / 3);
+		build(coords);
 	}
 
 	/**
@@ -274,8 +267,9 @@ public class QuickHull3D {
 	 *
 	 * @param points input points.
 	 * @throws IllegalArgumentException the number of input points is less than
-	 *                                  four, or the points appear to be coincident,
-	 *                                  colinear, or coplanar.
+	 *                                  four, a coordinate is not finite, or the
+	 *                                  points appear to be coincident, colinear, or
+	 *                                  coplanar.
 	 */
 	public QuickHull3D(Point3d[] points) throws IllegalArgumentException {
 		build(points, points.length);
@@ -300,10 +294,15 @@ public class QuickHull3D {
 	 * @param coords x, y, and z coordinates of each input point. The length of this
 	 *               array will be three times the number of input points.
 	 * @throws IllegalArgumentException the number of input points is less than
-	 *                                  four, or the points appear to be coincident,
-	 *                                  colinear, or coplanar.
+	 *                                  four, the length of <code>coords</code> is
+	 *                                  not a multiple of three, a coordinate is not
+	 *                                  finite, or the points appear to be
+	 *                                  coincident, colinear, or coplanar.
 	 */
 	public void build(double[] coords) throws IllegalArgumentException {
+		if (coords.length % 3 != 0) {
+			throw new IllegalArgumentException("Coordinate array length is not a multiple of three");
+		}
 		build(coords, coords.length / 3);
 	}
 
@@ -316,8 +315,9 @@ public class QuickHull3D {
 	 * @param nump   number of input points
 	 * @throws IllegalArgumentException the number of input points is less than four
 	 *                                  or greater than 1/3 the length of
-	 *                                  <code>coords</code>, or the points appear to
-	 *                                  be coincident, colinear, or coplanar.
+	 *                                  <code>coords</code>, a coordinate is not
+	 *                                  finite, or the points appear to be
+	 *                                  coincident, colinear, or coplanar.
 	 */
 	public void build(double[] coords, int nump) throws IllegalArgumentException {
 		if (nump < 4) {
@@ -325,6 +325,9 @@ public class QuickHull3D {
 		}
 		if (coords.length / 3 < nump) {
 			throw new IllegalArgumentException("Coordinate array too small for specified number of points");
+		}
+		for (int i = 0; i < nump; i++) {
+			checkFinite(coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2], i);
 		}
 		initBuffers(nump);
 		setPoints(coords, nump);
@@ -336,8 +339,9 @@ public class QuickHull3D {
 	 *
 	 * @param points input points
 	 * @throws IllegalArgumentException the number of input points is less than
-	 *                                  four, or the points appear to be coincident,
-	 *                                  colinear, or coplanar.
+	 *                                  four, a coordinate is not finite, or the
+	 *                                  points appear to be coincident, colinear, or
+	 *                                  coplanar.
 	 */
 	public void build(Point3d[] points) throws IllegalArgumentException {
 		build(points, points.length);
@@ -350,8 +354,9 @@ public class QuickHull3D {
 	 * @param nump   number of input points
 	 * @throws IllegalArgumentException the number of input points is less than four
 	 *                                  or greater then the length of
-	 *                                  <code>points</code>, or the points appear to
-	 *                                  be coincident, colinear, or coplanar.
+	 *                                  <code>points</code>, a coordinate is not
+	 *                                  finite, or the points appear to be
+	 *                                  coincident, colinear, or coplanar.
 	 */
 	public void build(Point3d[] points, int nump) throws IllegalArgumentException {
 		if (nump < 4) {
@@ -360,9 +365,18 @@ public class QuickHull3D {
 		if (points.length < nump) {
 			throw new IllegalArgumentException("Point array too small for specified number of points");
 		}
+		for (int i = 0; i < nump; i++) {
+			checkFinite(points[i].x, points[i].y, points[i].z, i);
+		}
 		initBuffers(nump);
 		setPoints(points, nump);
 		buildHull();
+	}
+
+	private static void checkFinite(double x, double y, double z, int i) {
+		if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+			throw new IllegalArgumentException("Point " + i + " is not finite");
+		}
 	}
 
 	/**
@@ -1114,35 +1128,29 @@ public class QuickHull3D {
 	}
 
 	/**
-	 * Checks the correctness of the hull using the distance tolerance returned by
-	 * {@link QuickHull3D#getDistanceTolerance getDistanceTolerance}; see
-	 * {@link QuickHull3D#check(PrintStream,double) check(PrintStream,double)} for
-	 * details.
+	 * Checks the correctness of the hull. This is done by making sure that no edge
+	 * between two faces is non-convex and that no input point is outside any face.
+	 * Both tests are exact.
+	 * <p>
+	 * If the hull has been {@link #triangulate triangulated}, then this routine may
+	 * fail if some of the resulting triangles are very small or thin.
 	 *
 	 * @param ps print stream for diagnostic messages; may be set to
 	 *           <code>null</code> if no messages are desired.
 	 * @return true if the hull is valid
-	 * @see QuickHull3D#check(PrintStream,double)
 	 */
 	public boolean check(PrintStream ps) {
 		return check(ps, getDistanceTolerance());
 	}
 
 	/**
-	 * Checks the correctness of the hull. This is done by making sure that no faces
-	 * are non-convex and that no points are outside any face. These tests are
-	 * performed using the distance tolerance <i>tol</i>. Faces are considered
-	 * non-convex if any edge is non-convex, and an edge is non-convex if the
-	 * centroid of either adjoining face is more than <i>tol</i> above the plane of
-	 * the other face. Similarly, a point is considered outside a face if its
-	 * distance to that face's plane is more than 10 times <i>tol</i>.
-	 * <p>
-	 * If the hull has been {@link #triangulate triangulated}, then this routine may
-	 * fail if some of the resulting triangles are very small or thin.
+	 * Checks the correctness of the hull. This is the same as
+	 * {@link #check(PrintStream)}: the tests are exact, so <code>tol</code> is
+	 * ignored. It is only kept for compatibility.
 	 *
 	 * @param ps  print stream for diagnostic messages; may be set to
 	 *            <code>null</code> if no messages are desired.
-	 * @param tol distance tolerance
+	 * @param tol ignored
 	 * @return true if the hull is valid
 	 * @see QuickHull3D#check(PrintStream)
 	 */

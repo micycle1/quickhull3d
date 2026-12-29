@@ -415,6 +415,36 @@ class QuickHull3DTest {
 	}
 
 	@Test
+	void rejectsNonFiniteCoordinates() {
+		double[] base = randomPoints(10, 1.0);
+		for (double bad : new double[] { Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY }) {
+			for (int i = 0; i < base.length; i++) {
+				double[] coords = base.clone();
+				coords[i] = bad;
+				Point3d[] points = new Point3d[coords.length / 3];
+				for (int k = 0; k < points.length; k++) {
+					points[k] = new Point3d(coords[k * 3], coords[k * 3 + 1], coords[k * 3 + 2]);
+				}
+
+				String message = "Point " + i / 3 + " is not finite";
+				assertEquals(message, assertThrows(IllegalArgumentException.class, () -> new QuickHull3D(coords)).getMessage());
+				assertEquals(message, assertThrows(IllegalArgumentException.class, () -> new QuickHull3D(points)).getMessage());
+			}
+		}
+	}
+
+	@Test
+	void rejectsIncompleteLastPoint() {
+		double[] coords = randomPoints(10, 1.0);
+		for (int missing = 1; missing <= 2; missing++) {
+			double[] incomplete = Arrays.copyOf(coords, coords.length - missing);
+			assertThrows(IllegalArgumentException.class, () -> new QuickHull3D(incomplete));
+			// an explicit point count may leave the rest of the array unused
+			assertDoesNotThrow(() -> new QuickHull3D().build(incomplete, 9));
+		}
+	}
+
+	@Test
 	void rejectsExactlyCoplanarPointsWithZeroTolerance() {
 		// exactly coplanar, but the normalized plane distances round to nonzero
 		assertRejectedAsCoplanar(new double[] { 10, 0, 0, 0, 0, 0, 0, 3, 4, 1, 1.5, 2 });
