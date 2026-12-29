@@ -957,71 +957,40 @@ public class QuickHull3D {
 		}
 	}
 
-	private static final int NONCONVEX_WRT_LARGER_FACE = 1;
-
-	private static final int NONCONVEX = 2;
-
 	protected double oppFaceDistance(HalfEdge he) {
 		return he.face.distanceToPlane(he.opposite.face.getCentroid());
 	}
 
-	private boolean doAdjacentMerge(Face face, int mergeType) {
-	    HalfEdge he = face.he0;
-	    boolean convex = true;
+	/**
+	 * Merges <code>face</code> with the first adjacent face that is not strictly
+	 * convex with respect to it.
+	 *
+	 * @return true if a merge took place
+	 */
+	private boolean doAdjacentMerge(Face face) {
+		HalfEdge he = face.he0;
 
-	    do {
-	        Face oppFace = he.oppositeFace();
-	        boolean merge = false;
+		do {
+			Vertex a = he.tail();
+			Vertex b = he.head();
+			Vertex c = witnessForEdge(he); // from this face
+			Vertex d = witnessForEdge(he.opposite); // from opposite face
 
-	        Vertex a = he.tail();
-	        Vertex b = he.head();
-	        Vertex c = witnessForEdge(he);            // from 'face'
-	        Vertex d = witnessForEdge(he.opposite);   // from 'oppFace'
+			// d relative to the plane (a,b,c) of this face; outside is negative, so <= 0
+			// means non-convex or coplanar. The view from the opposite face, (b,a,d) and
+			// c, is an even permutation of this, so it always has the same sign.
+			if (ExactJavaPredicates.orient(a, b, c, d) <= 0) {
+				int numd = face.mergeAdjacentFace(he, discardedFaces);
+				for (int i = 0; i < numd; i++) {
+					deleteFacePoints(discardedFaces[i], face);
+				}
+				return true;
+			}
 
-	        // d relative to face plane through (a,b,c)
-	        double sFace = ExactJavaPredicates.orient(a, b, c, d);
-	        // c relative to oppFace plane through (b,a,d) (note reversed edge in opposite face)
-	        double sOpp  = ExactJavaPredicates.orient(b, a, d, c);
+			he = he.next;
+		} while (he != face.he0);
 
-	        // With your orient3d sign: "outside/above" is negative => nonconvex/coplanar if <= 0
-	        boolean faceSeesOppNonconvex = (sFace <= 0);
-	        boolean oppSeesFaceNonconvex = (sOpp  <= 0);
-
-	        if (mergeType == NONCONVEX) {
-	            if (faceSeesOppNonconvex || oppSeesFaceNonconvex) {
-	                merge = true;
-	            }
-	        } else { // NONCONVEX_WRT_LARGER_FACE
-	            if (face.area > oppFace.area) {
-	                if (faceSeesOppNonconvex) {
-	                    merge = true;
-	                } else if (oppSeesFaceNonconvex) {
-	                    convex = false;
-	                }
-	            } else {
-	                if (oppSeesFaceNonconvex) {
-	                    merge = true;
-	                } else if (faceSeesOppNonconvex) {
-	                    convex = false;
-	                }
-	            }
-	        }
-
-	        if (merge) {
-	            int numd = face.mergeAdjacentFace(he, discardedFaces);
-	            for (int i = 0; i < numd; i++) {
-	                deleteFacePoints(discardedFaces[i], face);
-	            }
-	            return true;
-	        }
-
-	        he = he.next;
-	    } while (he != face.he0);
-
-	    if (!convex) {
-	        face.mark = Face.NON_CONVEX;
-	    }
-	    return false;
+		return false;
 	}
 
 	protected void calculateHorizon(Vertex eyeVtx, HalfEdge edge0, Face face, List<HalfEdge> horizon) {
@@ -1110,22 +1079,10 @@ public class QuickHull3D {
 		newFaces.clear();
 		addNewFaces(newFaces, eyeVtx, horizon);
 
-		// first merge pass ... merge faces which are non-convex
-		// as determined by the larger face
-
+		// merge new faces which are not strictly convex with a neighbour
 		for (Face face = newFaces.first(); face != null; face = face.next) {
 			if (face.mark == Face.VISIBLE) {
-				while (doAdjacentMerge(face, NONCONVEX_WRT_LARGER_FACE)) {
-
-				}
-			}
-		}
-		// second merge pass ... merge faces which are non-convex
-		// wrt either face
-		for (Face face = newFaces.first(); face != null; face = face.next) {
-			if (face.mark == Face.NON_CONVEX) {
-				face.mark = Face.VISIBLE;
-				while (doAdjacentMerge(face, NONCONVEX)) {
+				while (doAdjacentMerge(face)) {
 
 				}
 			}
@@ -1162,15 +1119,10 @@ public class QuickHull3D {
 			pointBuffer[i].index = -1;
 		}
 		// remove inactive faces and mark active vertices
-		numFaces = 0;
-		for (Iterator<Face> it = faces.iterator(); it.hasNext();) {
-			Face face = it.next();
-			if (face.mark != Face.VISIBLE) {
-				it.remove();
-			} else {
-				markFaceVertices(face, 0);
-				numFaces++;
-			}
+		faces.removeIf(face -> face.mark != Face.VISIBLE);
+		numFaces = faces.size();
+		for (Face face : faces) {
+			markFaceVertices(face, 0);
 		}
 		// reindex vertices
 		numVertices = 0;
@@ -1216,6 +1168,10 @@ public class QuickHull3D {
 	}
 
 	private static Vertex witnessForEdge(HalfEdge he) {
+	    if (he.face.numVertices() == 3) {
+	        return he.next.head(); // the only other vertex
+	    }
+
 	    // he is oriented CCW within he.face; choose a vertex after he.head in CCW order
 	    Vertex a = he.tail();
 	    Vertex b = he.head();
@@ -1239,10 +1195,10 @@ public class QuickHull3D {
 	}
 
 	protected boolean checkFaceConvexity(Face face, PrintStream ps) {
+		face.checkConsistency();
+
 		HalfEdge he = face.he0;
 		do {
-			face.checkConsistency();
-
 			// Exact convexity across shared edge using witness vertices
 			Vertex a = he.tail();
 			Vertex b = he.head();
@@ -1251,18 +1207,11 @@ public class QuickHull3D {
 
 			// orient3d convention: outside is negative.
 			// For a convex hull, the opposite face's witness must be inside or coplanar => det >= 0.
-			double det1 = ExactJavaPredicates.orient(a, b, c, d);
-			if (det1 < 0) {
+			// The same test from the opposite face has the same sign, so one is enough.
+			double det = ExactJavaPredicates.orient(a, b, c, d);
+			if (det < 0) {
 				if (ps != null) {
-					ps.println("Edge " + he.getVertexString() + " non-convex (orient=" + det1 + ")");
-				}
-				return false;
-			}
-
-			double det2 = ExactJavaPredicates.orient(b, a, d, c);
-			if (det2 < 0) {
-				if (ps != null) {
-					ps.println("Opposite edge " + he.opposite.getVertexString() + " non-convex (orient=" + det2 + ")");
+					ps.println("Edge " + he.getVertexString() + " non-convex (orient=" + det + ")");
 				}
 				return false;
 			}
