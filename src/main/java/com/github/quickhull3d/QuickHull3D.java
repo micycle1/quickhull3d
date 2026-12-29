@@ -1,19 +1,10 @@
 package com.github.quickhull3d;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.PrintStream;
-import java.io.StreamTokenizer;
-import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Vector;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Computes the convex hull of a set of three dimensional points.
@@ -116,11 +107,6 @@ public class QuickHull3D {
 	}
 
 	/**
-	 * Logger to log to.
-	 */
-	private static Logger LOG = LoggerFactory.getLogger(QuickHull3D.class);
-
-	/**
 	 * Specifies that (on output) vertex indices for a face should be listed in
 	 * clockwise order.
 	 */
@@ -149,8 +135,6 @@ public class QuickHull3D {
 	 * the input point data.
 	 */
 	public static final double AUTOMATIC_TOLERANCE = -1;
-
-	protected int findIndex = -1;
 
 	// estimated size of the point set
 	protected double charLength;
@@ -295,103 +279,6 @@ public class QuickHull3D {
 	 */
 	public QuickHull3D(Point3d[] points) throws IllegalArgumentException {
 		build(points, points.length);
-	}
-
-	private HalfEdge findHalfEdge(Vertex tail, Vertex head) {
-		// brute force ... OK, since setHull is not used much
-		for (Iterator<Face> it = faces.iterator(); it.hasNext();) {
-			HalfEdge he = it.next().findEdge(tail, head);
-			if (he != null) {
-				return he;
-			}
-		}
-		return null;
-	}
-
-	protected void setHull(double[] coords, int nump, int[][] faceIndices, int numf) {
-		initBuffers(nump);
-		setPoints(coords, nump);
-		computeMaxAndMin();
-		for (int i = 0; i < numf; i++) {
-			Face face = Face.create(pointBuffer, faceIndices[i]);
-			HalfEdge he = face.he0;
-			do {
-				HalfEdge heOpp = findHalfEdge(he.head(), he.tail());
-				if (heOpp != null) {
-					he.setOpposite(heOpp);
-				}
-				he = he.next;
-			} while (he != face.he0);
-			faces.add(face);
-		}
-	}
-
-	private void printQhullErrors(Process proc) throws IOException {
-		boolean wrote = false;
-		InputStream es = proc.getErrorStream();
-		StringBuffer error = new StringBuffer();
-		while (es.available() > 0) {
-			error.append((char) es.read());
-			wrote = true;
-		}
-		if (wrote) {
-			error.append(" ");
-			LOG.error(error.toString());
-		}
-	}
-
-	protected void setFromQhull(double[] coords, int nump, boolean triangulate) {
-		String commandStr = "./qhull i";
-		if (triangulate) {
-			commandStr += " -Qt";
-		}
-		try {
-			Process proc = Runtime.getRuntime().exec(commandStr);
-			PrintStream ps = new PrintStream(proc.getOutputStream(), false, Charset.defaultCharset().name());
-			StreamTokenizer stok = new StreamTokenizer(new InputStreamReader(proc.getInputStream(), Charset.defaultCharset()));
-
-			ps.println("3 " + nump);
-			for (int i = 0; i < nump; i++) {
-				ps.println(coords[i * 3 + 0] + " " + coords[i * 3 + 1] + " " + coords[i * 3 + 2]);
-			}
-			ps.flush();
-			ps.close();
-			Vector<Integer> indexList = new Vector<>(3);
-			stok.eolIsSignificant(true);
-			printQhullErrors(proc);
-
-			do {
-				stok.nextToken();
-			} while (stok.sval == null || !stok.sval.startsWith("MERGEexact"));
-			for (int i = 0; i < 4; i++) {
-				stok.nextToken();
-			}
-			if (stok.ttype != StreamTokenizer.TT_NUMBER) {
-				throw new IllegalArgumentException("Expecting number of faces");
-			}
-			int numf = (int) stok.nval;
-			stok.nextToken(); // clear EOL
-			int[][] faceIndices = new int[numf][];
-			for (int i = 0; i < numf; i++) {
-				indexList.clear();
-				while (stok.nextToken() != StreamTokenizer.TT_EOL) {
-					if (stok.ttype != StreamTokenizer.TT_NUMBER) {
-						throw new IllegalArgumentException("Expecting face index");
-					}
-					indexList.add(0, Integer.valueOf((int) stok.nval));
-				}
-				faceIndices[i] = new int[indexList.size()];
-				int k = 0;
-				for (Iterator<Integer> it = indexList.iterator(); it.hasNext();) {
-					faceIndices[i][k++] = it.next().intValue();
-				}
-			}
-			setHull(coords, nump, faceIndices, numf);
-		} catch (IllegalArgumentException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new IllegalStateException("problem during hull calculation", e);
-		}
 	}
 
 	/**
@@ -663,14 +550,6 @@ public class QuickHull3D {
 			throw new DegenerateInputException("Input points appear to be coplanar");
 		}
 
-		if (LOG.isDebugEnabled()) {
-			LOG.debug("initial vertices:");
-			LOG.debug(vtx[0].index + ": " + vtx[0].pnt);
-			LOG.debug(vtx[1].index + ": " + vtx[1].pnt);
-			LOG.debug(vtx[2].index + ": " + vtx[2].pnt);
-			LOG.debug(vtx[3].index + ": " + vtx[3].pnt);
-		}
-
 		Face[] tris = new Face[4];
 
 		if (simplexDet > 0) { // vtx[3] is below the CCW plane (vtx[0], vtx[1], vtx[2])
@@ -939,14 +818,6 @@ public class QuickHull3D {
 
 			if (bestFace != null) {
 			    addPointToFace(vtx, bestFace);
-			    if (LOG.isDebugEnabled() && vtx.index == findIndex) {
-			    	LOG.debug(findIndex + " CLAIMED BY " + bestFace.getVertexString());
-			    }
-			} else {
-			    // discarded
-				if (LOG.isDebugEnabled() && vtx.index == findIndex) {
-					LOG.debug(findIndex + " DISCARDED");
-				}
 			}
 		}
 	}
@@ -1048,9 +919,6 @@ public class QuickHull3D {
 		for (Iterator<HalfEdge> it = horizon.iterator(); it.hasNext();) {
 			HalfEdge horizonHe = it.next();
 			HalfEdge hedgeSide = addAdjoiningFace(eyeVtx, horizonHe);
-			if (LOG.isDebugEnabled()) {
-				LOG.debug("new face: " + hedgeSide.face.getVertexString());
-			}
 			if (hedgeSidePrev != null) {
 				hedgeSide.next.setOpposite(hedgeSidePrev);
 			} else {
@@ -1084,10 +952,6 @@ public class QuickHull3D {
 		horizon.clear();
 		unclaimed.clear();
 
-		if (LOG.isDebugEnabled()) {
-			LOG.debug("Adding point: " + eyeVtx.index);
-			LOG.debug(" which is " + eyeVtx.face.distanceToPlane(eyeVtx.pnt) + " above face " + eyeVtx.face.getVertexString());
-		}
 		removePointFromFace(eyeVtx, eyeVtx.face);
 		calculateHorizon(eyeVtx, null, eyeVtx.face, horizon);
 		newFaces.clear();
@@ -1105,18 +969,14 @@ public class QuickHull3D {
 	}
 
 	protected void buildHull() {
-		int cnt = 0;
 		Vertex eyeVtx;
 
 		computeMaxAndMin();
 		createInitialSimplex();
 		while ((eyeVtx = nextPointToAdd()) != null) {
 			addPointToHull(eyeVtx);
-			cnt++;
-			LOG.debug("iteration " + cnt + " done");
 		}
 		reindexFacesAndVertices();
-		LOG.debug("hull done");
 	}
 
 	private void markFaceVertices(Face face, int mark) {
