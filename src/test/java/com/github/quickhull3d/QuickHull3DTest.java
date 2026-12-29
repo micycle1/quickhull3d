@@ -411,6 +411,56 @@ class QuickHull3DTest {
 	}
 
 	@Test
+	void rejectsExactlyCoplanarPointsWithZeroTolerance() {
+		// exactly coplanar, but the normalized plane distances round to nonzero
+		assertRejectedAsCoplanar(new double[] { 10, 0, 0, 0, 0, 0, 0, 3, 4, 1, 1.5, 2 });
+
+		// integer points on the skew plane spanned by (3, -7, 2) and (5, 1, -4)
+		double[] coords = new double[25 * 3];
+		for (int i = 0; i < 25; i++) {
+			int a = i % 5 - 2;
+			int b = i / 5 - 2;
+			coords[i * 3] = 1 + 3 * a + 5 * b;
+			coords[i * 3 + 1] = 2 - 7 * a + b;
+			coords[i * 3 + 2] = 3 + 2 * a - 4 * b;
+		}
+		assertRejectedAsCoplanar(coords);
+	}
+
+	private static void assertRejectedAsCoplanar(double[] coords) {
+		QuickHull3D hull = new QuickHull3D();
+		hull.setExplicitDistanceTolerance(0);
+		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> hull.build(coords));
+		assertEquals("Input points appear to be coplanar", ex.getMessage());
+	}
+
+	@Test
+	void initialSimplexIsWoundCorrectlyWhenNearlyCoplanar() {
+		// The fourth point is off-plane by so little that its approximate distance has
+		// the wrong sign, which used to turn the simplex inside out
+		double[][] cases = {
+				{ -0.18098323988267018, 0.3744485975839157, 0.611046016886096, -0.5522203628564359, 0.1342381741311077, 0.20230124546557196,
+						-0.6284960325640511, 0.0408428328383211, 0.09891689895503733, -0.5328598756256795, 0.05534255717776472, 0.18334140917238823 },
+				{ 0.016587931319288478, -0.031827846626449746, 0.11453626822005847, -0.05458668202722044, -0.1728791075323316, 0.12893968061854374,
+						0.08261556221527083, 0.10541111015866218, 0.14643839785311102, -0.04807814779930476, -0.15585027494930634, 0.15689099150448058 } };
+
+		for (double[] coords : cases) {
+			QuickHull3D hull = new QuickHull3D();
+			hull.setExplicitDistanceTolerance(0);
+			hull.build(coords);
+
+			assertEquals(4, hull.getNumFaces());
+			for (Face face : hull.getFaceObjects()) {
+				for (int i = 0; i < 4; i++) {
+					Vertex v = new Vertex(coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2], i);
+					// negative means outside the face
+					assertTrue(ExactJavaPredicates.orient(face.pa, face.pb, face.pc, v) >= 0, "Point " + i + " is outside a face");
+				}
+			}
+		}
+	}
+
+	@Test
 	void hullShouldWorkAcrossScales() throws Exception {
 		double[] base = randomSphericalPoints(200, 1.0);
 

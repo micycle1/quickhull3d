@@ -626,17 +626,26 @@ public class QuickHull3D {
 		}
 		nrml.normalize();
 
+		// set fourth vertex to be the vertex farthest from the plane of the first
+		// three. The distances are approximate, so they only rank the candidates: a
+		// rounding error can make an exactly coplanar point look off-plane, and the
+		// exact predicate decides whether it is, and on which side.
 		double maxDist = 0;
+		double simplexDet = 0;
 		double d0 = vtx[2].pnt.dot(nrml);
 		for (int i = 0; i < numPoints; i++) {
 			double dist = Math.abs(pointBuffer[i].pnt.dot(nrml) - d0);
 			if (dist > maxDist && pointBuffer[i] != vtx[0] && // paranoid
 					pointBuffer[i] != vtx[1] && pointBuffer[i] != vtx[2]) {
-				maxDist = dist;
-				vtx[3] = pointBuffer[i];
+				double det = ExactJavaPredicates.orient(vtx[0], vtx[1], vtx[2], pointBuffer[i]);
+				if (det != 0) {
+					maxDist = dist;
+					simplexDet = det;
+					vtx[3] = pointBuffer[i];
+				}
 			}
 		}
-		if (Math.abs(maxDist) <= 100 * tolerance) {
+		if (vtx[3] == null || maxDist <= 100 * tolerance) {
 			throw new IllegalArgumentException("Input points appear to be coplanar");
 		}
 
@@ -650,7 +659,7 @@ public class QuickHull3D {
 
 		Face[] tris = new Face[4];
 
-		if (vtx[3].pnt.dot(nrml) - d0 < 0) {
+		if (simplexDet > 0) { // vtx[3] is below the CCW plane (vtx[0], vtx[1], vtx[2])
 			tris[0] = Face.createTriangle(vtx[0], vtx[1], vtx[2]);
 			tris[1] = Face.createTriangle(vtx[3], vtx[1], vtx[0]);
 			tris[2] = Face.createTriangle(vtx[3], vtx[2], vtx[1]);
