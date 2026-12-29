@@ -1,6 +1,7 @@
 package com.github.quickhull3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -99,6 +100,50 @@ public class PowerDiagram2DTest {
 		List<PowerDiagram2D.Cell> cells = PowerDiagram2D.computeCells(same, same, new double[5], new PowerDiagram2D.Rect(0, 0, 2, 2));
 		assertEquals(1, cells.size());
 		assertEquals(4, polygonArea(cells.get(0).polygon()), EPS);
+	}
+
+	@Test
+	public void computeCells_heavierOfTwoCoincidentSitesWins() {
+		double[] x = { 3, 3, 8 };
+		double[] y = { 5, 5, 5 };
+		// 5e-13 is within the clipping tolerance, so both sites used to keep a cell
+		for (double weight : new double[] { 1, 5e-13 }) {
+			List<PowerDiagram2D.Cell> cells = PowerDiagram2D.computeCells(x, y, new double[] { 0, weight, 0 }, new PowerDiagram2D.Rect(0, 0, 10, 10));
+			assertEquals(2, cells.size());
+			double total = polygonArea(findCell(cells, 1).polygon()) + polygonArea(findCell(cells, 2).polygon());
+			assertEquals(100, total, EPS);
+		}
+	}
+
+	@Test
+	public void computeCells_noSitesGiveNoCells() {
+		double[] none = {};
+		assertTrue(PowerDiagram2D.computeCells(none, none, none, null).isEmpty());
+		assertTrue(PowerDiagram2D.computeCells(none, none, none, new PowerDiagram2D.Rect(0, 0, 1, 1)).isEmpty());
+	}
+
+	@Test
+	public void computeCells_rejectsNonFiniteSites() {
+		double[] ok = { 1, 2, 8, 8, 2, 5 };
+		for (double bad : new double[] { Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e200 }) {
+			for (int i = 0; i < ok.length; i++) {
+				double[] values = ok.clone();
+				values[i] = bad;
+				assertRejectedAsNonFinite(values, ok, new double[6], i);
+				assertRejectedAsNonFinite(ok, values, new double[6], i);
+				if (bad != 1e200) { // finite, and only overflows when squared
+					assertRejectedAsNonFinite(ok, ok, values, i);
+				}
+			}
+		}
+		// also when there are too few sites for a hull
+		assertRejectedAsNonFinite(new double[] { 2, Double.NaN }, new double[2], new double[2], 1);
+	}
+
+	private static void assertRejectedAsNonFinite(double[] x, double[] y, double[] w, int index) {
+		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+				() -> PowerDiagram2D.computeCells(x, y, w, new PowerDiagram2D.Rect(0, 0, 10, 10)));
+		assertEquals("Site " + index + " is not finite, or is too large to lift", ex.getMessage());
 	}
 
 	private static void assertCellAreas(double[] x, double[] y, double[] w, PowerDiagram2D.Rect clip, double... areas) {

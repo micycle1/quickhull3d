@@ -37,7 +37,9 @@ public class PowerDiagram2D {
 	 *         guaranteed order other than construction order; no empty cells are
 	 *         included
 	 * @throws IllegalArgumentException if {@code x}, {@code y}, and {@code w} do
-	 *                                  not have the same length
+	 *                                  not have the same length, or a site is not
+	 *                                  finite or is so large that lifting it
+	 *                                  overflows
 	 */
 	public static List<Cell> computeCells(double[] x, double[] y, double[] w, Rect clipOrNull) {
 		int n = x.length;
@@ -45,20 +47,31 @@ public class PowerDiagram2D {
 			throw new IllegalArgumentException("x,y,w must have same length");
 		}
 
-		Rect clip = (clipOrNull != null) ? clipOrNull : autoClip(x, y);
+		if (n == 0) {
+			return new ArrayList<>();
+		}
 
 		// 1) Lift and hull
 		Point3d[] lifted = new Point3d[n];
 		for (int i = 0; i < n; i++) {
-			lifted[i] = new Point3d(x[i], y[i], x[i] * x[i] + y[i] * y[i] - w[i]);
+			double z = x[i] * x[i] + y[i] * y[i] - w[i];
+			if (!Double.isFinite(z)) { // also covers a non-finite x, y or w
+				throw new IllegalArgumentException("Site " + i + " is not finite, or is too large to lift");
+			}
+			lifted[i] = new Point3d(x[i], y[i], z);
+		}
+
+		Rect clip = (clipOrNull != null) ? clipOrNull : autoClip(x, y);
+		if (n < 4) {
+			return computeCellsWithoutHull(x, y, w, clip);
 		}
 		QuickHull3D hull = new QuickHull3D();
 		try {
 			hull.build(lifted);
-		} catch (IllegalArgumentException e) {
-			// The lifted points enclose no volume: fewer than 4 sites, or all of them
-			// cocircular (with equal weights), collinear or coincident. The diagram is
-			// still well defined.
+		} catch (QuickHull3D.DegenerateInputException e) {
+			// The lifted points enclose no volume, e.g. because all sites are cocircular
+			// (with equal weights), collinear or coincident. The diagram is still well
+			// defined.
 			return computeCellsWithoutHull(x, y, w, clip);
 		}
 
@@ -128,8 +141,12 @@ public class PowerDiagram2D {
 				if (j == i) {
 					continue;
 				}
-				if (j < i && x[j] == x[i] && y[j] == y[i] && w[j] == w[i]) {
-					poly = List.of(); // identical sites share one cell; the first one keeps it
+				if (x[j] == x[i] && y[j] == y[i]) {
+					// Coincident sites have no bisector to clip by. The heaviest one takes the
+					// whole cell, or the first one if the weights are equal.
+					if (w[j] > w[i] || (w[j] == w[i] && j < i)) {
+						poly = List.of();
+					}
 				} else {
 					poly = clipByPowerHalfPlane(poly, x, y, w, i, j);
 				}

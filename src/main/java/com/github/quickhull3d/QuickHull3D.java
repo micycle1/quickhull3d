@@ -95,11 +95,25 @@ import org.slf4j.LoggerFactory;
  * non-degenerate in that they are not coincident, colinear, or colplanar, and
  * thus the convex hull has a non-zero volume. If the input points are detected
  * to be degenerate within the {@link #getDistanceTolerance() distance
- * tolerance}, an IllegalArgumentException will be thrown.
+ * tolerance}, a {@link DegenerateInputException}, which is an
+ * IllegalArgumentException, will be thrown.
  *
  * @author John E. Lloyd, Fall 2004
  */
 public class QuickHull3D {
+
+	/**
+	 * Thrown when the input points appear to be coincident, colinear or coplanar, so
+	 * that their hull has no volume.
+	 */
+	public static class DegenerateInputException extends IllegalArgumentException {
+
+		private static final long serialVersionUID = 1L;
+
+		public DegenerateInputException(String message) {
+			super(message);
+		}
+	}
 
 	/**
 	 * Logger to log to.
@@ -592,7 +606,7 @@ public class QuickHull3D {
 		}
 
 		if (max <= tolerance) {
-			throw new IllegalArgumentException("Input points appear to be coincident");
+			throw new DegenerateInputException("Input points appear to be coincident");
 		}
 		Vertex[] vtx = new Vertex[4];
 		// set first two vertices to be those with the greatest
@@ -622,7 +636,7 @@ public class QuickHull3D {
 			}
 		}
 		if (Math.sqrt(maxSqr) <= 100 * tolerance) {
-			throw new IllegalArgumentException("Input points appear to be colinear");
+			throw new DegenerateInputException("Input points appear to be colinear");
 		}
 		nrml.normalize();
 
@@ -646,7 +660,7 @@ public class QuickHull3D {
 			}
 		}
 		if (vtx[3] == null || maxDist <= 100 * tolerance) {
-			throw new IllegalArgumentException("Input points appear to be coplanar");
+			throw new DegenerateInputException("Input points appear to be coplanar");
 		}
 
 		if (LOG.isDebugEnabled()) {
