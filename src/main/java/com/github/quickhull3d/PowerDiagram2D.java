@@ -53,7 +53,14 @@ public class PowerDiagram2D {
 			lifted[i] = new Point3d(x[i], y[i], x[i] * x[i] + y[i] * y[i] - w[i]);
 		}
 		QuickHull3D hull = new QuickHull3D();
-		hull.build(lifted);
+		try {
+			hull.build(lifted);
+		} catch (IllegalArgumentException e) {
+			// The lifted points enclose no volume: fewer than 4 sites, or all of them
+			// cocircular (with equal weights), collinear or coincident. The diagram is
+			// still well defined.
+			return computeCellsWithoutHull(x, y, w, clip);
+		}
 
 		// Mapping: hull-vertex-index -> input-site-index
 		int[] hullToSite = hull.getVertexPointIndices();
@@ -104,6 +111,34 @@ public class PowerDiagram2D {
 			}
 		}
 
+		return cells;
+	}
+
+	/**
+	 * Computes the cells directly from their definition, by clipping each one
+	 * against every other site. This takes quadratic time, so it is only used when
+	 * the lifted points have no 3D hull to read the neighbors from.
+	 */
+	private static List<Cell> computeCellsWithoutHull(double[] x, double[] y, double[] w, Rect clip) {
+		int n = x.length;
+		List<Cell> cells = new ArrayList<>();
+		for (int i = 0; i < n; i++) {
+			List<Pt> poly = rectPolyCCW(clip);
+			for (int j = 0; j < n && !poly.isEmpty(); j++) {
+				if (j == i) {
+					continue;
+				}
+				if (j < i && x[j] == x[i] && y[j] == y[i] && w[j] == w[i]) {
+					poly = List.of(); // identical sites share one cell; the first one keeps it
+				} else {
+					poly = clipByPowerHalfPlane(poly, x, y, w, i, j);
+				}
+			}
+
+			if (!poly.isEmpty()) {
+				cells.add(new Cell(i, poly));
+			}
+		}
 		return cells;
 	}
 
@@ -166,12 +201,23 @@ public class PowerDiagram2D {
 		double B = 2.0 * (yj - yi);
 		double C = (xj * xj + yj * yj - wj) - (xi * xi + yi * yi - wi);
 
+		// scale-aware epsilon
+		double eps = 1e-12 * (Math.abs(C) + Math.abs(A) + Math.abs(B) + 1.0);
+
+		boolean cuts = false;
+		for (Pt p : poly) {
+			if (!(A * p.x + B * p.y - C <= eps)) {
+				cuts = true;
+				break;
+			}
+		}
+		if (!cuts) {
+			return poly; // already inside the half-plane
+		}
+
 		// Sutherland–Hodgman polygon clipping against line A*x + B*y = C
 		ArrayList<Pt> out = new ArrayList<>();
 		int m = poly.size();
-
-		// scale-aware epsilon
-		double eps = 1e-12 * (Math.abs(C) + Math.abs(A) + Math.abs(B) + 1.0);
 
 		for (int k = 0; k < m; k++) {
 			Pt P = poly.get(k);

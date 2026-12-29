@@ -65,6 +65,50 @@ public class PowerDiagram2DTest {
 		assertGridGivesEqualSquares(10, 0.1);
 	}
 
+	@Test
+	public void computeCells_cocircularSitesShareTheClipEqually() {
+		int n = 8;
+		double[] x = new double[n];
+		double[] y = new double[n];
+		for (int i = 0; i < n; i++) {
+			// offset by half a step so that the cells split the square symmetrically
+			double angle = 2 * Math.PI * (i + 0.5) / n;
+			x[i] = Math.cos(angle);
+			y[i] = Math.sin(angle);
+		}
+		assertCellAreas(x, y, new double[n], new PowerDiagram2D.Rect(-2, -2, 2, 2), 2, 2, 2, 2, 2, 2, 2, 2);
+	}
+
+	@Test
+	public void computeCells_collinearSitesGiveStrips() {
+		double[] x = { 0, 1, 2, 3, 4 };
+		assertCellAreas(x, new double[5], new double[5], new PowerDiagram2D.Rect(-0.5, 0, 4.5, 2), 2, 2, 2, 2, 2);
+	}
+
+	@Test
+	public void computeCells_fewerThanFourSites() {
+		PowerDiagram2D.Rect clip = new PowerDiagram2D.Rect(0, 0, 4, 1);
+		assertCellAreas(new double[] { 1 }, new double[] { 0 }, new double[] { 0 }, clip, 4);
+		// the weight moves the boundary from x = 2 to x = 3
+		assertCellAreas(new double[] { 1, 3 }, new double[] { 0, 0 }, new double[] { 4, 0 }, clip, 3, 1);
+	}
+
+	@Test
+	public void computeCells_identicalSitesGiveOneCell() {
+		double[] same = { 1, 1, 1, 1, 1 };
+		List<PowerDiagram2D.Cell> cells = PowerDiagram2D.computeCells(same, same, new double[5], new PowerDiagram2D.Rect(0, 0, 2, 2));
+		assertEquals(1, cells.size());
+		assertEquals(4, polygonArea(cells.get(0).polygon()), EPS);
+	}
+
+	private static void assertCellAreas(double[] x, double[] y, double[] w, PowerDiagram2D.Rect clip, double... areas) {
+		List<PowerDiagram2D.Cell> cells = PowerDiagram2D.computeCells(x, y, w, clip);
+		assertEquals(areas.length, cells.size());
+		for (int i = 0; i < areas.length; i++) {
+			assertEquals(areas[i], polygonArea(findCell(cells, i).polygon()), EPS, "Site " + i + " has the wrong area");
+		}
+	}
+
 	/**
 	 * On a regular grid every 2x2 block of sites is cocircular, so the lower hull
 	 * faces are quads rather than triangles. Every site must still get its own
